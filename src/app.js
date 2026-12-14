@@ -31,17 +31,60 @@ function play(slot) {
     view(panel, slot.kind === 'short');
   }
 }
+function videoCover(slot) {
+  const cover = create('span', 'cover');
+  cover.setAttribute('aria-hidden', 'true');
+  if (!slot.youtube) {
+    cover.append(create('span', 'music-note', '♫'));
+    return cover;
+  }
+
+  // YouTube may return a tiny placeholder instead of a missing image error.
+  const base = 'https://i.ytimg.com/vi/' + slot.youtube + '/';
+  const sources = [
+    ...(slot.kind === 'full' || slot.kind === 'short' ? [base + 'maxresdefault.jpg'] : []),
+    base + 'hqdefault.jpg',
+    'https://img.youtube.com/vi/' + slot.youtube + '/mqdefault.jpg'
+  ];
+  const image = create('img', 'thumbnail');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  function tryNext() {
+    const src = sources.shift();
+    if (src) {
+      image.src = src;
+    } else {
+      image.remove();
+      cover.classList.add('fallback');
+      cover.prepend(create('span', 'fallback-name', slot.name));
+    }
+  }
+  image.onerror = tryNext;
+  image.onload = () => {
+    if (image.naturalWidth <= 120) return tryNext();
+    image.classList.add('loaded');
+  };
+  cover.append(image, create('span', 'play-mark'));
+  tryNext();
+  return cover;
+}
+function enablePlayback(button, slot) {
+  button.type = 'button';
+  button.setAttribute('aria-label', [slot.name, slot.song, '영상 재생'].filter(Boolean).join(' · '));
+  button.onclick = () => play(slot);
+}
 function card(slot) {
-  const ready = slot.youtube;
-  const el = create(ready ? 'button' : 'article', 'card');
-  el.append(create('span','cover',ready?'▶':'♫'));
-  const copy = create('span','copy');
-  copy.append(create('strong','',slot.name), create('small','',slot.song || (ready?'영상 재생':'영상 준비 중')));
-  el.append(copy);
-  if (ready) el.onclick = () => play(slot);
+  const el = create(slot.youtube ? 'button' : 'article', 'card');
+  const copy = create('span', 'copy');
+  copy.append(create('strong', '', slot.name));
+  if (slot.song) copy.append(create('small', '', slot.song));
+  if (!slot.youtube) copy.append(create('small', '', '영상 준비 중'));
+  el.append(videoCover(slot), copy);
+  if (slot.youtube) enablePlayback(el, slot);
   return el;
 }
-function render() {
+function renderGroups() {
   const normalize = value => value.toLowerCase().replace(/[\s·]/g,'');
   const filter = $('filter').value, query = normalize($('search').value);
   const groups = slots.filter(s => s.kind !== 'full' && s.kind !== 'short'
@@ -52,12 +95,20 @@ function render() {
   $('expand').hidden = !compact;
   $('expand').textContent = expanded ? '찬양 영상 접기' : '전체 ' + groups.length + '개 찬양 영상 보기';
   $('load-state').textContent = groups.length ? '' : '표시할 영상이 없습니다.';
+}
+function render() {
+  renderGroups();
   $('short-grid').replaceChildren(...slots.filter(s=>s.kind==='short').map(card));
   const full = slots.find(s=>s.kind==='full');
   $('full-name').textContent = full.name;
-  $('full-state').textContent = full.song || (full.youtube ? '전체 공연 다시보기' : '영상 준비 중');
-  $('full-play').hidden = !full.youtube;
-  $('full-play').onclick = () => play(full);
+  $('full-state').textContent = full.song || (full.youtube ? '' : '영상 준비 중');
+  if (full.youtube) {
+    const button = $('full-play');
+    button.querySelector('.cover').replaceWith(videoCover(full));
+    button.disabled = false;
+    $('full-cta').hidden = false;
+    enablePlayback(button, full);
+  }
 }
 function renderLive() {
   const active = isLiveNow(liveSettings);
@@ -101,8 +152,8 @@ async function start() {
     button.append(photo); button.onclick = () => view(photo.cloneNode());
     $('photos').append(button);
   }
-  $('filter').onchange = render; $('search').oninput = render;
-  $('expand').onclick = () => {expanded = !expanded; render();};
+  $('filter').onchange = renderGroups; $('search').oninput = renderGroups;
+  $('expand').onclick = () => {expanded = !expanded; renderGroups();};
   render();
   try {
     const response = await fetch('/videos.json', {cache:'no-store'});
